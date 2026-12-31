@@ -249,6 +249,45 @@ describe("parseFile() — edge cases", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Structured signatures & cross-file remote calls
+// ---------------------------------------------------------------------------
+
+describe("Erlang signatureInfo & cross-file calls", () => {
+  it("extracts parameter names and -spec return types", async () => {
+    const graph = await parseFixture("api.erl");
+    const fetchNode = Object.values(graph.nodes).find((n) => n.displayName === "fetch")!;
+    expect(fetchNode.signatureInfo?.params).toEqual([{ name: "Key" }]);
+    expect(fetchNode.signatureInfo?.returnTypes.length).toBeGreaterThanOrEqual(1);
+    expect(fetchNode.signatureInfo?.hasExplicitTypes).toBe(true);
+  });
+
+  it("extracts parameter names even without -spec (untyped)", async () => {
+    const graph = await parseFixture("kv_store.erl");
+    const putNode = Object.values(graph.nodes).find((n) => n.displayName === "put")!;
+    expect(putNode.signatureInfo?.params).toEqual([{ name: "Key" }, { name: "Value" }]);
+    expect(putNode.signatureInfo?.hasExplicitTypes).toBe(false);
+    expect(putNode.signatureInfo?.returnTypes).toEqual([]);
+  });
+
+  it("links remote calls across Erlang modules in parseWorkspace()", async () => {
+    const graph = await parser.parseWorkspace({
+      workspaceRoot: FIXTURES_DIR,
+      excludePatterns: [],
+    });
+    const fetchNode = Object.values(graph.nodes).find(
+      (n) => n.module === "api" && n.displayName === "fetch",
+    )!;
+    const target = Object.values(graph.nodes).find(
+      (n) => n.module === "kv_store" && n.displayName === "get" && n.metadata["arity"] === 1,
+    )!;
+    const linked = Object.values(graph.edges).some(
+      (e) => e.sourceId === fetchNode.id && e.targetId === target.id,
+    );
+    expect(linked).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // getDefinitions()
 // ---------------------------------------------------------------------------
 

@@ -1,7 +1,8 @@
 import { memo } from "react";
 import { Handle, Position } from "reactflow";
 import type { NodeProps } from "reactflow";
-import type { ComplexityMetrics, SourceLocation } from "../../../shared/models";
+import type { ComplexityMetrics, SignatureInfo, SourceLocation } from "../../../shared/models";
+import { SignatureTokens } from "./SignatureTokens";
 
 // ---------------------------------------------------------------------------
 // Shared node data shape
@@ -10,12 +11,17 @@ import type { ComplexityMetrics, SourceLocation } from "../../../shared/models";
 export interface AtlasNodeData {
   label: string;
   signature: string;
+  signatureInfo?: SignatureInfo;
   module: string;
   language: string;
   kind: string;
   complexity: ComplexityMetrics;
   isFocal: boolean;
   loc: SourceLocation;
+  /** Tentacle highlight state: dimmed when unrelated to the hovered node. */
+  dimmed?: boolean;
+  hovered?: boolean;
+  connected?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -25,10 +31,24 @@ export interface AtlasNodeData {
 function NodeHandles(): React.ReactElement {
   return (
     <>
-      <Handle type="target" position={Position.Left} className="ca-node__handle ca-node__handle--target" />
-      <Handle type="source" position={Position.Right} className="ca-node__handle ca-node__handle--source" />
+      <Handle id="target-left" type="target" position={Position.Left} className="ca-node__handle ca-node__handle--target" />
+      <Handle id="source-right" type="source" position={Position.Right} className="ca-node__handle ca-node__handle--source" />
+      <Handle id="target-top" type="target" position={Position.Top} className="ca-node__handle ca-node__handle--target" />
+      <Handle id="source-bottom" type="source" position={Position.Bottom} className="ca-node__handle ca-node__handle--source" />
     </>
   );
+}
+
+function cardClasses(modifier: string, selected: boolean, data: AtlasNodeData): string {
+  return [
+    "ca-node",
+    modifier,
+    selected ? "ca-node--selected" : "",
+    data.isFocal ? "ca-node--focal" : "",
+    data.hovered ? "ca-node--hovered" : "",
+    data.connected ? "ca-node--connected" : "",
+    data.dimmed ? "ca-node--dimmed" : "",
+  ].filter(Boolean).join(" ");
 }
 
 // ---------------------------------------------------------------------------
@@ -36,23 +56,23 @@ function NodeHandles(): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 export const FunctionNode = memo(({ data, selected }: NodeProps<AtlasNodeData>): React.ReactElement => {
-  const classes = [
-    "ca-node",
-    "ca-node--function",
-    selected ? "ca-node--selected" : "",
-    data.isFocal ? "ca-node--focal" : "",
-  ].filter(Boolean).join(" ");
+  const arityBadge =
+    data.signatureInfo ? data.signatureInfo.params.length : undefined;
 
   return (
-    <div className={classes} aria-label={`Function: ${data.label}`}>
+    <div className={cardClasses("ca-node--function", selected, data)} aria-label={`Function: ${data.label}`}>
       <NodeHandles />
       <div className="ca-node__header">
         <span className="ca-node__kind-icon" aria-hidden="true">ƒ</span>
         <span className="ca-node__label" title={data.signature}>{data.label}</span>
+        {arityBadge !== undefined && (
+          <span className="ca-node__arity" title="Arity (parameter count)">/{arityBadge}</span>
+        )}
       </div>
+      <SignatureTokens signatureInfo={data.signatureInfo} />
       <div className="ca-node__meta">
-        <span className="ca-node__module" title={data.module}>{data.module}</span>
-        <span className="ca-node__complexity" title={`Cyclomatic: ${data.complexity.cyclomatic}`}>
+        <span className="ca-node__module" title={data.module}>{data.module || data.language}</span>
+        <span className="ca-node__complexity" title={`Cyclomatic complexity: ${data.complexity.cyclomatic} • LOC: ${data.complexity.loc}`}>
           cc:{data.complexity.cyclomatic}
         </span>
       </div>
@@ -66,15 +86,8 @@ FunctionNode.displayName = "FunctionNode";
 // ---------------------------------------------------------------------------
 
 export const ModuleNode = memo(({ data, selected }: NodeProps<AtlasNodeData>): React.ReactElement => {
-  const classes = [
-    "ca-node",
-    "ca-node--module",
-    selected ? "ca-node--selected" : "",
-    data.isFocal ? "ca-node--focal" : "",
-  ].filter(Boolean).join(" ");
-
   return (
-    <div className={classes} aria-label={`Module: ${data.label}`}>
+    <div className={cardClasses("ca-node--module", selected, data)} aria-label={`Module: ${data.label}`}>
       <NodeHandles />
       <div className="ca-node__header">
         <span className="ca-node__kind-icon" aria-hidden="true">◈</span>
@@ -82,6 +95,7 @@ export const ModuleNode = memo(({ data, selected }: NodeProps<AtlasNodeData>): R
       </div>
       <div className="ca-node__meta">
         <span className="ca-node__lang-badge">{data.language}</span>
+        <span className="ca-node__module">module</span>
       </div>
     </div>
   );
@@ -93,15 +107,8 @@ ModuleNode.displayName = "ModuleNode";
 // ---------------------------------------------------------------------------
 
 export const GenServerNode = memo(({ data, selected }: NodeProps<AtlasNodeData>): React.ReactElement => {
-  const classes = [
-    "ca-node",
-    "ca-node--genserver",
-    selected ? "ca-node--selected" : "",
-    data.isFocal ? "ca-node--focal" : "",
-  ].filter(Boolean).join(" ");
-
   return (
-    <div className={classes} aria-label={`GenServer: ${data.label}`}>
+    <div className={cardClasses("ca-node--genserver", selected, data)} aria-label={`GenServer: ${data.label}`}>
       <NodeHandles />
       <div className="ca-node__header">
         <span className="ca-node__kind-icon" aria-hidden="true">⚙</span>

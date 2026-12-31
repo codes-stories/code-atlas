@@ -8,7 +8,7 @@ import type { CodeGraph } from "../../shared/models";
 // ---------------------------------------------------------------------------
 
 /** Current cache format version — increment when the schema changes. */
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 /**
  * The JSON structure written to disk.

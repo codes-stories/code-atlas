@@ -20,6 +20,8 @@
     "code navigation",
     "code visualization",
     "erlang",
+    "golang",
+    "go",
     "graph"
   ],
   "icon": "assets/icon.png",

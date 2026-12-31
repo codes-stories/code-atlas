@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useEffect } from "react";
+import { useCallback, useMemo, useRef, useEffect, useState } from "react";
 import ReactFlow, {
   Background,
   BackgroundVariant,
@@ -6,6 +6,7 @@ import ReactFlow, {
   Controls,
   useNodesState,
   useEdgesState,
+  useReactFlow,
   addEdge,
   type Connection,
   type Edge,
@@ -19,6 +20,7 @@ import "reactflow/dist/style.css";
 import { GraphLayoutEngine } from "../graph/GraphLayoutEngine";
 import { NODE_TYPES }        from "../graph/AtlasNodes";
 import { EDGE_TYPES }        from "../graph/AtlasEdges";
+import { computeTentacles }  from "../graph/tentacles";
 import { GraphToolbar }      from "./GraphToolbar";
 import { SearchPanel }       from "./SearchPanel";
 import { StatusBar }         from "./StatusBar";
@@ -27,13 +29,14 @@ import {
   selectGraph,
   selectFocalNodeId,
   selectLayout,
+  selectTentaclesEnabled,
+  selectTentacleDepth,
 } from "../store/store";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Maximum number of nodes to render in the graph canvas at once. */
 const MAX_RENDER_NODES = 500;
 
 // ---------------------------------------------------------------------------
@@ -50,9 +53,24 @@ function GraphViewInner(): React.ReactElement {
   const graph       = useAtlasStore(selectGraph);
   const focalNodeId = useAtlasStore(selectFocalNodeId);
   const layout      = useAtlasStore(selectLayout);
+  const tentaclesEnabled = useAtlasStore(selectTentaclesEnabled);
+  const tentacleDepth = useAtlasStore(selectTentacleDepth);
 
   const requestNodeDetails = useAtlasStore((s) => s.requestNodeDetails);
   const requestEdgeDetails = useAtlasStore((s) => s.requestEdgeDetails);
+  const { fitView } = useReactFlow();
+
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [pinnedNodeId, setPinnedNodeId] = useState<string | null>(null);
+
+  const activeTentacleRoot =
+    tentaclesEnabled ? (hoveredNodeId ?? pinnedNodeId) : null;
+
+  const neighbourhood = useMemo(() => {
+    if (!graph || !activeTentacleRoot) return null;
+    if (!graph.nodes[activeTentacleRoot]) return null;
+    return computeTentacles(graph, activeTentacleRoot, tentacleDepth);
+  }, [graph, activeTentacleRoot, tentacleDepth]);
 
   // --------------------------------------------------------------------------
   // Derived layout — recomputed whenever the graph snapshot or layout changes
@@ -79,15 +97,61 @@ function GraphViewInner(): React.ReactElement {
       layoutKey.current = key;
       setNodes(initialNodes);
       setEdges(initialEdges);
+      if (graph && layout !== "dagre") {
+        setTimeout(() => fitView({ duration: 450, padding: 0.15 }), 40);
+      }
     }
-  }, [initialNodes, initialEdges, graph, layout, focalNodeId, setNodes, setEdges]);
+  }, [initialNodes, initialEdges, graph, layout, focalNodeId, setNodes, setEdges, fitView]);
+
+  // Decorate nodes & edges with tentacle highlight / dimming (client-side, instant).
+  useEffect(() => {
+    setNodes((curr) =>
+      curr.map((n) => ({
+        ...n,
+        data: {
+          ...n.data,
+          hovered: n.id === activeTentacleRoot,
+          connected: Boolean(neighbourhood && n.id !== activeTentacleRoot && neighbourhood.nodeIds.has(n.id)),
+          dimmed: Boolean(neighbourhood && !neighbourhood.nodeIds.has(n.id)),
+        },
+      })),
+    );
+    setEdges((curr) =>
+      curr.map((e) => {
+        const dir = neighbourhood?.edgeDirs.get(e.id);
+        return {
+          ...e,
+          data: {
+            ...e.data,
+            tentacle: Boolean(neighbourhood && dir),
+            tentacleDirection: dir,
+            dimmed: Boolean(neighbourhood && !dir),
+          },
+        };
+      }),
+    );
+  }, [neighbourhood, activeTentacleRoot, setNodes, setEdges]);
 
   // --------------------------------------------------------------------------
-  // Click handlers
+  // Interaction handlers
   // --------------------------------------------------------------------------
+
+  const onNodeMouseEnter: NodeMouseHandler = useCallback((_event, node) => {
+    setHoveredNodeId(node.id);
+  }, []);
+
+  const onNodeMouseLeave: NodeMouseHandler = useCallback(() => {
+    setHoveredNodeId(null);
+  }, []);
+
+  const onPaneClick = useCallback(() => {
+    setPinnedNodeId(null);
+    setHoveredNodeId(null);
+  }, []);
 
   const onNodeClick: NodeMouseHandler = useCallback(
     (_event: React.MouseEvent, node: Node) => {
+      setPinnedNodeId((prev) => (prev === node.id ? null : node.id));
       requestNodeDetails(node.id);
     },
     [requestNodeDetails],
@@ -100,7 +164,6 @@ function GraphViewInner(): React.ReactElement {
     [requestEdgeDetails],
   );
 
-  // Connect handler — no-op in read-only mode (graph is built by the parser)
   const onConnect = useCallback(
     (connection: Connection) => {
       setEdges((eds) => addEdge(connection, eds));
@@ -109,16 +172,11 @@ function GraphViewInner(): React.ReactElement {
   );
 
   // --------------------------------------------------------------------------
-  // Large-graph warning — shown when total node count exceeds MAX_RENDER_NODES
-  // and no focal node is selected (focal mode already limits nodes via BFS)
+  // Large-graph warning & empty state
   // --------------------------------------------------------------------------
 
   const totalNodeCount = graph ? Object.keys(graph.nodes).length : 0;
   const showLargeGraphWarning = totalNodeCount > MAX_RENDER_NODES && !focalNodeId;
-
-  // --------------------------------------------------------------------------
-  // Empty state
-  // --------------------------------------------------------------------------
 
   if (!graph) {
     return (
@@ -127,6 +185,8 @@ function GraphViewInner(): React.ReactElement {
       </div>
     );
   }
+
+  const legend = activeTentacleRoot ? graph.nodes[activeTentacleRoot] : null;
 
   // --------------------------------------------------------------------------
   // Full canvas
@@ -164,6 +224,21 @@ function GraphViewInner(): React.ReactElement {
               {`Large graph: showing top ${MAX_RENDER_NODES} nodes. Use "Show Code Atlas for Symbol" to focus on a specific symbol.`}
             </div>
           )}
+
+          {legend && neighbourhood && (
+            <div className="ca-tentacle-legend" role="status">
+              <span className="ca-tentacle-legend__title">
+                {hoveredNodeId ? "Hovering" : "Pinned"}: <strong>{legend.displayName}</strong>
+              </span>
+              <span className="ca-tentacle-legend__chip ca-tentacle-legend__chip--out">
+                → {countDirection(neighbourhood.edgeDirs, "out")} outgoing
+              </span>
+              <span className="ca-tentacle-legend__chip ca-tentacle-legend__chip--in">
+                ← {countDirection(neighbourhood.edgeDirs, "in")} incoming
+              </span>
+            </div>
+          )}
+
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -174,6 +249,9 @@ function GraphViewInner(): React.ReactElement {
             onConnect={onConnect}
             onNodeClick={onNodeClick}
             onEdgeClick={onEdgeClick}
+            onNodeMouseEnter={onNodeMouseEnter}
+            onNodeMouseLeave={onNodeMouseLeave}
+            onPaneClick={onPaneClick}
             fitView
             fitViewOptions={{ padding: 0.12 }}
             minZoom={0.05}
@@ -204,22 +282,16 @@ function GraphViewInner(): React.ReactElement {
   );
 }
 
+function countDirection(map: ReadonlyMap<string, "out" | "in">, dir: "out" | "in"): number {
+  let count = 0;
+  for (const v of map.values()) if (v === dir) count++;
+  return count;
+}
+
 // ---------------------------------------------------------------------------
 // GraphView — wraps inner component in ReactFlowProvider
 // ---------------------------------------------------------------------------
 
-/**
- * Main graph canvas component, rendered when `view === "graph"`.
- *
- * Architecture:
- * - `<ReactFlowProvider>` wraps the inner component so `useReactFlow()`
- *   hooks (used in GraphToolbar) work correctly.
- * - `GraphLayoutEngine` converts the `CodeGraph` snapshot to React Flow
- *   nodes/edges using the Dagre layout algorithm.
- * - `NODE_TYPES` and `EDGE_TYPES` provide custom renderers.
- * - Node clicks → `requestNodeDetails(nodeId)` → extension host → `receiveNodeDetails`.
- * - Edge clicks → `requestEdgeDetails(edgeId)` → extension host → `receiveEdgeDetails`.
- */
 export function GraphView(): React.ReactElement {
   return (
     <ReactFlowProvider>

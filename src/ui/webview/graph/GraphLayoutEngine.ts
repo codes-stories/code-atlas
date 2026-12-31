@@ -17,16 +17,16 @@ export interface LayoutOptions {
   readonly rankSep: number;
 }
 
-const DEFAULT_NODE_WIDTH = 180;
-const DEFAULT_NODE_HEIGHT = 56;
+const DEFAULT_NODE_WIDTH = 240;
+const DEFAULT_NODE_HEIGHT = 88;
 
 const LAYOUT_CONFIGS: Record<string, LayoutOptions> = {
-  dagre:      { rankdir: "LR", nodeSepX: 60,  rankSep: 120 },
-  horizontal: { rankdir: "LR", nodeSepX: 60,  rankSep: 120 },
-  vertical:   { rankdir: "TB", nodeSepX: 80,  rankSep: 100 },
-  tree:       { rankdir: "TB", nodeSepX: 60,  rankSep: 80  },
-  force:      { rankdir: "LR", nodeSepX: 60,  rankSep: 120 }, // fallback
-  radial:     { rankdir: "LR", nodeSepX: 60,  rankSep: 120 }, // fallback
+  dagre:      { rankdir: "LR", nodeSepX: 50,  rankSep: 110 },
+  horizontal: { rankdir: "LR", nodeSepX: 50,  rankSep: 110 },
+  vertical:   { rankdir: "TB", nodeSepX: 60,  rankSep: 90  },
+  tree:       { rankdir: "TB", nodeSepX: 50,  rankSep: 80  },
+  force:      { rankdir: "LR", nodeSepX: 50,  rankSep: 110 }, // fallback
+  radial:     { rankdir: "LR", nodeSepX: 50,  rankSep: 110 }, // fallback
 };
 
 // ---------------------------------------------------------------------------
@@ -92,20 +92,24 @@ export class GraphLayoutEngine {
     dagre.layout(g);
 
     // --- Build React Flow nodes ---
+    const isVertical = opts.rankdir === "TB";
+
     const rfNodes: RFNode[] = nodeIds.map((id) => {
       const dagreNode = g.node(id);
       const graphNode = graph.nodes[id]!;
+      const height = graphNode.signatureInfo ? DEFAULT_NODE_HEIGHT + 14 : 60;
 
       return {
         id,
         type: rfNodeType(graphNode.kind as string),
         position: {
           x: (dagreNode?.x ?? 0) - DEFAULT_NODE_WIDTH / 2,
-          y: (dagreNode?.y ?? 0) - DEFAULT_NODE_HEIGHT / 2,
+          y: (dagreNode?.y ?? 0) - height / 2,
         },
         data: {
           label: graphNode.displayName,
           signature: graphNode.signature,
+          signatureInfo: graphNode.signatureInfo,
           module: graphNode.module,
           language: graphNode.language,
           kind: graphNode.kind,
@@ -124,13 +128,15 @@ export class GraphLayoutEngine {
         source: edge.sourceId,
         target: edge.targetId,
         type: "atlasEdge",
+        sourceHandle: isVertical ? "source-bottom" : "source-right",
+        targetHandle: isVertical ? "target-top" : "target-left",
         animated: edge.kind === "spawn" || edge.kind === "async",
         data: {
           kind: edge.kind,
           label: edgeLabel(edge.kind as string),
           relationshipType: edge.relationshipType,
         },
-        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: edgeColor(edge.kind) },
       };
     });
 
@@ -148,6 +154,18 @@ function rfNodeType(kind: string): string {
     case "gen_server":  return "genServerNode";
     case "actor":       return "genServerNode";
     default:            return "functionNode";
+  }
+}
+
+export { edgeColor };
+
+function edgeColor(kind: string): string {
+  switch (kind) {
+    case "spawn":
+    case "async":    return "#a6e3a1";
+    case "reads":    return "#cba6f7";
+    case "writes":   return "#f38ba8";
+    default:         return "#89b4fa";
   }
 }
 

@@ -57,6 +57,10 @@ export interface AtlasState {
   layout: LayoutAlgorithm;
   diagnostics: ReadonlyArray<ParseDiagnostic>;
 
+  // --- Tentacles (hover connection spikes) ---
+  tentaclesEnabled: boolean;
+  tentacleDepth: 1 | 2;
+
   // --- Search ---
   searchQuery: string;
   searchResults: ReadonlyArray<SearchNodeRef>;
@@ -90,6 +94,8 @@ export interface AtlasActions {
   openInEditor(filePath: string, line: number, column: number): void;
   clearSelection(): void;
   setLayout(layout: LayoutAlgorithm): void;
+  toggleTentacles(): void;
+  setTentacleDepth(depth: 1 | 2): void;
   retry(): void;
 
   // Search
@@ -111,6 +117,8 @@ const INITIAL_STATE: AtlasState = {
   progress: null,
   errorMessage: null,
   layout: "dagre" as LayoutAlgorithm,
+  tentaclesEnabled: true,
+  tentacleDepth: 1,
   diagnostics: [],
   searchQuery: "",
   searchResults: [],
@@ -210,6 +218,18 @@ export const useAtlasStore = create<AtlasStore>()(
       });
     },
 
+    toggleTentacles() {
+      set((s) => {
+        s.tentaclesEnabled = !s.tentaclesEnabled;
+      });
+    },
+
+    setTentacleDepth(depth) {
+      set((s) => {
+        s.tentacleDepth = depth;
+      });
+    },
+
     retry() {
       set((s) => {
         s.view = "loading";
@@ -253,6 +273,8 @@ export const selectSelectedItem = (s: AtlasStore): SelectedItem => s.selectedIte
 export const selectProgress = (s: AtlasStore): IndexProgress | null => s.progress;
 export const selectErrorMessage = (s: AtlasStore): string | null => s.errorMessage;
 export const selectLayout = (s: AtlasStore): LayoutAlgorithm => s.layout;
+export const selectTentaclesEnabled = (s: AtlasStore): boolean => s.tentaclesEnabled;
+export const selectTentacleDepth = (s: AtlasStore): 1 | 2 => s.tentacleDepth;
 export const selectDiagnostics = (s: AtlasStore): ReadonlyArray<ParseDiagnostic> => s.diagnostics;
 
 export const selectNodeCount = (s: AtlasStore): number =>

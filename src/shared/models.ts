@@ -45,6 +45,27 @@ export interface ComplexityMetrics {
 }
 
 // ---------------------------------------------------------------------------
+// Structured signature (language-agnostic)
+// ---------------------------------------------------------------------------
+
+/** A single function/method parameter. `type` is omitted when untyped or dynamic. */
+export interface SignatureParam {
+  readonly name: string;
+  readonly type?: string;
+}
+
+/**
+ * Language-agnostic structured signature so the UI can colour parameter names,
+ * parameter types and return types independently of syntax.
+ */
+export interface SignatureInfo {
+  readonly params: ReadonlyArray<SignatureParam>;
+  readonly returnTypes: ReadonlyArray<string>;
+  /** True when return types were inferred/declared (e.g. Erlang -spec) vs explicit syntax. */
+  readonly hasExplicitTypes: boolean;
+}
+
+// ---------------------------------------------------------------------------
 // Graph Node
 // ---------------------------------------------------------------------------
 
@@ -73,6 +94,9 @@ export interface GraphNode {
 
   /** Full type or function signature, as it appears in the source. */
   readonly signature: string;
+
+  /** Structured parameter/return breakdown for rich rendering (optional for parsers that omit it). */
+  readonly signatureInfo?: SignatureInfo;
 
   /** Primary definition location. */
   readonly location: SourceLocation;

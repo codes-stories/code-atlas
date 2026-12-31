@@ -140,11 +140,24 @@ export class ErlangSyntaxHelper {
 
     if (!exprNode) return null;
 
+    // WhatsApp grammar wraps remote calls as `remote(remote_module, call(...))`.
+    const remoteParent = call.parent?.type === "remote" ? call.parent : null;
+    if (remoteParent) {
+      const modField = remoteParent.childForFieldName("module") ??
+        remoteParent.namedChildren.find((c) => c.type === "remote_module");
+      const modAtom = modField?.type === "atom" ? modField : modField?.namedChildren.find((c) => c.type === "atom");
+      if (!modAtom || exprNode.type !== "atom") return null;
+      return {
+        module: this.atomText(modAtom),
+        name: this.atomText(exprNode),
+        arity,
+      };
+    }
+
     if (exprNode.type === "remote") {
       const modNode = exprNode.childForFieldName("module");
       const funNode = exprNode.childForFieldName("fun");
       if (!modNode || !funNode) return null;
-      // Only resolve static atoms — skip variable-based dispatches.
       if (modNode.type !== "atom" || funNode.type !== "atom") return null;
       return {
         module: this.atomText(modNode),

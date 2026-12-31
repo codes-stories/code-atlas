@@ -28,6 +28,10 @@ const LAYOUT_OPTIONS: Array<{ value: LayoutAlgorithm; label: string }> = [
 export function GraphToolbar(): React.ReactElement {
   const layout     = useAtlasStore(selectLayout);
   const setLayout  = useAtlasStore((s) => s.setLayout);
+  const tentaclesEnabled = useAtlasStore((s) => s.tentaclesEnabled);
+  const toggleTentacles = useAtlasStore((s) => s.toggleTentacles);
+  const tentacleDepth = useAtlasStore((s) => s.tentacleDepth);
+  const setTentacleDepth = useAtlasStore((s) => s.setTentacleDepth);
   const { zoomIn, zoomOut, fitView } = useReactFlow();
 
   const handleLayoutChange = useCallback(
@@ -68,6 +72,31 @@ export function GraphToolbar(): React.ReactElement {
           </option>
         ))}
       </select>
+
+      <div className="ca-toolbar__divider" aria-hidden="true" />
+
+      {/* Tentacles toggle */}
+      <button
+        type="button"
+        className={`ca-toolbar__btn ca-toolbar__btn--tentacle${tentaclesEnabled ? " ca-toolbar__btn--active" : ""}`}
+        onClick={toggleTentacles}
+        title="Highlight connected nodes and animated tentacles on hover (click a node to pin/unpin)"
+        aria-pressed={tentaclesEnabled}
+      >
+        🐙 Spikes
+      </button>
+      {tentaclesEnabled && (
+        <select
+          className="ca-toolbar__select"
+          value={tentacleDepth}
+          onChange={(e) => setTentacleDepth(Number(e.target.value) === 2 ? 2 : 1)}
+          aria-label="Spike depth"
+          title="Connection depth for hover tentacles"
+        >
+          <option value={1}>1-hop</option>
+          <option value={2}>2-hop</option>
+        </select>
+      )}
 
       <div className="ca-toolbar__divider" aria-hidden="true" />
 

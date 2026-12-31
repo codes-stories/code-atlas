@@ -1,6 +1,6 @@
 import * as path from "path";
 import type { ParseFileInput, ParseWorkspaceInput, DefinitionResult } from "../../shared/LanguageParser";
-import type { CodeGraph, GraphNode, GraphEdge, SourceRange } from "../../shared/models";
+import type { CodeGraph, GraphNode, GraphEdge, SourceRange, SignatureParam } from "../../shared/models";
 import {
   NodeKind,
   EdgeKind,
@@ -28,12 +28,21 @@ const DEFAULT_COMPLEXITY = { cyclomatic: 1, cognitive: 0, loc: 0, parameters: 0 
 // Internal parse state (per file)
 // ---------------------------------------------------------------------------
 
+interface PendingRemoteCall {
+  sourceNodeId: string;
+  target: { module: string; name: string; arity: number };
+  callLoc: { file: string; line: number; column: number };
+  sourceCode: string;
+}
+
 interface ParseState {
   filePath: string;
   source: string;
   moduleName: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
+  pendingRemotes: PendingRemoteCall[];
+  specReturnTypes?: Record<string, string[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -82,17 +91,87 @@ export class ErlangParser extends AbstractParser {
     onProgress?: (parsed: number, total: number, currentFile?: string) => void,
   ): Promise<CodeGraph> {
     await this.ensureGrammarLoaded();
-    return super.parseWorkspace(input, onProgress);
+
+    const files =
+      input.files ??
+      (await this.discovery.discover(input.workspaceRoot, {
+        excludePatterns: [...input.excludePatterns],
+        extensions: this.supportedExtensions(),
+      }));
+    const supportedFiles = files.filter((f) => this.supports(f));
+
+    const nodes: GraphNode[] = [];
+    const edges: GraphEdge[] = [];
+    const remotes: PendingRemoteCall[] = [];
+    const fileSet = new Set<string>();
+    let totalParseMs = 0;
+    let parsed = 0;
+
+    for (const filePath of supportedFiles) {
+      const content = await this.readFile(filePath);
+      if (content !== null) {
+        const start = Date.now();
+        const partial = await this.parseFileInternal({ filePath, content }, true);
+        totalParseMs += Date.now() - start;
+        for (const n of Object.values(partial.graph.nodes)) {
+          nodes.push(n);
+          fileSet.add(n.location.file);
+        }
+        edges.push(...Object.values(partial.graph.edges));
+        remotes.push(...partial.pendingRemotes);
+      }
+      parsed++;
+      onProgress?.(parsed, supportedFiles.length, filePath);
+    }
+
+    // Resolve cross-file remote calls now that every module's functions exist.
+    for (const call of remotes) {
+      const targetNode = nodes.find(
+        (n) =>
+          n.kind === NodeKind.Function &&
+          n.module === call.target.module &&
+          n.displayName === call.target.name &&
+          n.metadata["arity"] === call.target.arity,
+      );
+      if (!targetNode) continue;
+      edges.push(
+        this.makeEdge(
+          call.sourceNodeId,
+          targetNode.id,
+          call.callLoc,
+          call.sourceCode,
+          EdgeKind.Call,
+          RelationshipType.FunctionCall,
+          "remote call",
+        ),
+      );
+    }
+
+    return this.builder.build({
+      workspaceRoot: input.workspaceRoot,
+      nodes,
+      edges,
+      fileCount: fileSet.size,
+      parseTimeMs: totalParseMs,
+    });
   }
 
   async parseFile(input: ParseFileInput): Promise<CodeGraph> {
+    const partial = await this.parseFileInternal(input, false);
+    return partial.graph;
+  }
+
+  private async parseFileInternal(
+    input: ParseFileInput,
+    includePendingRemotes: boolean,
+  ): Promise<{ graph: CodeGraph; pendingRemotes: PendingRemoteCall[] }> {
     await this.ensureGrammarLoaded();
 
     const parser = this.loader.createParser(LANGUAGE);
     const tree = parser.parse(input.content);
 
     if (!tree) {
-      return this.emptyGraph();
+      return { graph: this.emptyGraph(), pendingRemotes: [] };
     }
 
     const state: ParseState = {
@@ -101,21 +180,25 @@ export class ErlangParser extends AbstractParser {
       moduleName: "",
       nodes: [],
       edges: [],
+      pendingRemotes: [],
     };
 
+    this.extractSpecs(tree.rootNode, state);
     this.extractModule(tree.rootNode, state);
     this.extractFunctions(tree.rootNode, state);
-    this.extractEdges(tree.rootNode, state);
+    this.extractEdges(tree.rootNode, state, includePendingRemotes);
 
     tree.delete();
 
-    return this.builder.build({
+    const graph = this.builder.build({
       workspaceRoot: this.workspaceRoot,
       nodes: state.nodes,
       edges: state.edges,
       fileCount: 1,
       parseTimeMs: 0,
     });
+
+    return { graph, pendingRemotes: state.pendingRemotes };
   }
 
   async getDefinitions(filePath: string, symbolName: string): Promise<ReadonlyArray<DefinitionResult>> {
@@ -128,7 +211,7 @@ export class ErlangParser extends AbstractParser {
     if (!tree) return [];
 
     const results: DefinitionResult[] = [];
-    const state: ParseState = { filePath, source: content, moduleName: "", nodes: [], edges: [] };
+    const state: ParseState = { filePath, source: content, moduleName: "", nodes: [], edges: [], pendingRemotes: [] };
     this.extractModule(tree.rootNode, state);
     this.extractFunctions(tree.rootNode, state);
     tree.delete();
@@ -184,6 +267,36 @@ export class ErlangParser extends AbstractParser {
   // Private — function extraction
   // ---------------------------------------------------------------------------
 
+  /**
+   * Collects `-spec name(...) -> Return.` return types keyed by `name/arity`.
+   */
+  private extractSpecs(root: SyntaxNode, state: ParseState): void {
+    const specs: Record<string, string[]> = {};
+    for (const spec of this.helper.descendants(root, "spec")) {
+      const funNode = spec.childForFieldName("fun");
+      const sigs = this.helper.descendants(spec, "type_sig");
+      const firstSig = sigs[0];
+      if (!funNode || !firstSig) continue;
+      const name = this.helper.atomText(funNode);
+      const args = firstSig.childForFieldName("args");
+      const ty = firstSig.childForFieldName("ty");
+      if (!ty) continue;
+      const arity = args ? args.namedChildCount : 0;
+      const key = `${name}/${arity}`;
+      const returns = this.cleanType(ty.text);
+      if (!specs[key]) specs[key] = returns;
+    }
+    state.specReturnTypes = specs;
+  }
+
+  /** Normalises a multi-line type text for compact badge display. */
+  private cleanType(raw: string): string[] {
+    const cleaned = raw.replace(/\s+/g, " ").trim();
+    // Split union return types like A | B so each alternative gets its own badge.
+    const parts = cleaned.split(/\s+\|\s+/).map((p) => p.trim()).filter(Boolean);
+    return parts.length > 0 ? parts : [cleaned];
+  }
+
   private extractFunctions(root: SyntaxNode, state: ParseState): void {
     const funDecls = this.helper.descendants(root, "fun_decl");
 
@@ -204,6 +317,8 @@ export class ErlangParser extends AbstractParser {
       const doc = this.helper.extractDocComment(firstClause, state.source);
       const loc_count = endLoc.line - loc.line + 1;
       const cyclomatic = this.computeCyclomatic(decl);
+      const params = this.extractParams(firstClause);
+      const specReturns = state.specReturnTypes?.[signature];
 
       const nodeId = this.idGen.generate(
         LANGUAGE, state.filePath, state.moduleName, signature, loc.line, loc.column,
@@ -216,6 +331,11 @@ export class ErlangParser extends AbstractParser {
         kind: NodeKind.Function,
         module: state.moduleName,
         signature,
+        signatureInfo: {
+          params,
+          returnTypes: specReturns ?? [],
+          hasExplicitTypes: Boolean(specReturns && specReturns.length > 0),
+        },
         location: loc,
         range,
         documentation: doc,
@@ -230,11 +350,24 @@ export class ErlangParser extends AbstractParser {
     }
   }
 
+  /** Extracts parameter names from a function clause's argument patterns. */
+  private extractParams(clause: SyntaxNode): SignatureParam[] {
+    const argsNode = clause.childForFieldName("args");
+    if (!argsNode) return [];
+    const params: SignatureParam[] = [];
+    for (let i = 0; i < argsNode.namedChildCount; i++) {
+      const child = argsNode.namedChild(i);
+      if (!child) continue;
+      params.push({ name: child.text.replace(/\s+/g, " ").trim() });
+    }
+    return params;
+  }
+
   // ---------------------------------------------------------------------------
   // Private — edge extraction
   // ---------------------------------------------------------------------------
 
-  private extractEdges(root: SyntaxNode, state: ParseState): void {
+  private extractEdges(root: SyntaxNode, state: ParseState, includePendingRemotes = true): void {
     const calls = this.helper.descendants(root, "call");
 
     for (const call of calls) {
@@ -252,7 +385,7 @@ export class ErlangParser extends AbstractParser {
       } else if (this.helper.isEtsCall(call)) {
         this.addEtsEdge(call, target, sourceNode, callLoc, state);
       } else {
-        this.addCallEdge(target, sourceNode, callLoc, state);
+        this.addCallEdge(target, sourceNode, callLoc, state, includePendingRemotes);
       }
     }
   }
@@ -262,11 +395,12 @@ export class ErlangParser extends AbstractParser {
     sourceNode: GraphNode,
     callLoc: ReturnType<ErlangSyntaxHelper["startLocation"]>,
     state: ParseState,
+    includePendingRemotes = true,
   ): void {
     const targetModule = target.module || state.moduleName;
     const targetSig = `${target.name}/${target.arity}`;
 
-    // Find the target node in the same file (cross-file resolution is Phase 8)
+    // Find the target node in the same file
     const targetNode = state.nodes.find(
       (n) =>
         n.kind === NodeKind.Function &&
@@ -275,7 +409,17 @@ export class ErlangParser extends AbstractParser {
         (target.module === "" || n.module === targetModule),
     );
 
-    if (!targetNode) return; // cross-file — skip for now, resolved in Phase 8
+    if (!targetNode) {
+      if (includePendingRemotes && target.module !== "") {
+        state.pendingRemotes.push({
+          sourceNodeId: sourceNode.id,
+          target,
+          callLoc,
+          sourceCode: `${targetModule}:${targetSig}`,
+        });
+      }
+      return;
+    }
 
     const edgeId = this.idGen.generateEdgeId(
       sourceNode.id, targetNode.id, RelationshipType.FunctionCall, callLoc.line,
@@ -456,6 +600,31 @@ export class ErlangParser extends AbstractParser {
       count += this.helper.descendants(decl, type).length;
     }
     return count;
+  }
+
+  private makeEdge(
+    sourceId: string,
+    targetId: string,
+    location: { file: string; line: number; column: number },
+    sourceCode: string,
+    kind: EdgeKind,
+    relationshipType: RelationshipType,
+    reason: string,
+  ): GraphEdge {
+    return {
+      id: this.idGen.generateEdgeId(sourceId, targetId, relationshipType, location.line),
+      sourceId,
+      targetId,
+      kind,
+      relationshipType,
+      location,
+      sourceCode,
+      reason,
+      conditionKind: ConditionKind.Unconditional,
+      conditionExpression: "",
+      examples: [],
+      metadata: {},
+    };
   }
 
   private async ensureGrammarLoaded(): Promise<void> {

@@ -13,6 +13,7 @@ import { SearchCommand } from "./commands/SearchCommand";
 import { SearchService } from "./services/SearchService";
 import { TreeSitterLoader } from "./parsers/TreeSitterLoader";
 import { ErlangParser } from "./parsers/ErlangParser";
+import { GoParser } from "./parsers/GoParser";
 import { GraphService } from "./graph/GraphService";
 import { ParserRegistry } from "../shared/ParserRegistry";
 import { MessageType } from "../shared/enums";
@@ -70,6 +71,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const parserRegistry = new ParserRegistry();
   const erlangParser = new ErlangParser(workspaceRoot, loader, grammarDir);
   parserRegistry.register(erlangParser);
+  parserRegistry.register(new GoParser(workspaceRoot, loader, grammarDir));
 
   logger.info("[main] Registered parsers", { languages: parserRegistry.languages() });
 

@@ -147,7 +147,7 @@ describe("GraphSerializer — in-memory round-trip", () => {
   it("serialised output contains a version field", () => {
     const json = serializer.serialise(referenceGraph);
     const parsed = JSON.parse(json) as { version: number };
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
   });
 
   it("serialised output contains a checksum field", () => {

@@ -237,10 +237,16 @@ Open VS Code Settings (`Cmd+,`) and search for **Code Atlas** to see all availab
 
 | Language | Status |
 |----------|--------|
-| Erlang | ✅ Full support |
+| Erlang | ✅ Full support (params, `-spec` return types, cross-module remote calls) |
+| Go | ✅ Supported (functions, methods, typed params & return types, calls, goroutines) |
 | JavaScript / TypeScript | Planned |
 | Python | Planned |
-| Go | Planned |
+
+### Rich signature cards & hover tentacles (language-independent)
+
+- **Coloured function signatures:** Function cards render parameter names in blue and parameter/return types in teal/amber. Erlang parameter names come from AST clauses with return types from `-spec` declarations (functions without `-spec` show params only); Go types come directly from AST declarations.
+- **Hover tentacles ("spikes"):** Hovering any node animates glowing dashed edges to its connected nodes (`→ calls` in blue, `← called by` in amber) and fades unrelated nodes out. Click a node to **pin** its tentacles; click the canvas background to unpin.
+- **Toolbar controls:** Use the **🐙 Spikes** toggle and **1-hop / 2-hop** selector in the graph toolbar to enable/disable the effect and choose connection depth.
 
 ---
 

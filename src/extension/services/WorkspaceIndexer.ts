@@ -1,6 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import type { CodeGraph, ParseDiagnostic } from "../../shared/models";
+import type { CodeGraph, GraphEdge, GraphNode, ParseDiagnostic } from "../../shared/models";
 import type { ParserRegistry } from "../../shared/ParserRegistry";
 import type { GraphService } from "../graph/GraphService";
 import type { Logger } from "./Logger";
@@ -115,6 +115,7 @@ export class WorkspaceIndexer {
     }
 
     const allDiagnostics: ParseDiagnostic[] = [];
+    const parserGraphs: CodeGraph[] = [];
 
     // Collect discovered files across all parsers then run them in sequence,
     // aggregating progress across all parsers into a single counter.
@@ -179,8 +180,35 @@ export class WorkspaceIndexer {
       });
 
       if (graph !== null) {
-        this.graphService.setGraph(graph);
+        parserGraphs.push(graph);
       }
+    }
+
+    if (parserGraphs.length === 1) {
+      this.graphService.setGraph(parserGraphs[0]!);
+    } else if (parserGraphs.length > 1) {
+      // Combine multi-language results instead of letting the last parser overwrite earlier ones.
+      const nodes = new Map<string, GraphNode>();
+      const edges = new Map<string, GraphEdge>();
+      const languages = new Set<string>();
+      const files = new Set<string>();
+      let parseTimeMs = 0;
+      for (const g of parserGraphs) {
+        parseTimeMs += g.parseTimeMs;
+        for (const lang of g.languages) languages.add(lang);
+        for (const n of Object.values(g.nodes)) { nodes.set(n.id, n); files.add(n.location.file); }
+        for (const e of Object.values(g.edges)) edges.set(e.id, e);
+      }
+      this.graphService.setGraph({
+        id: `${Date.now()}`,
+        builtAt: new Date().toISOString(),
+        workspaceRoot: this.workspaceRoot,
+        nodes: Object.fromEntries(nodes),
+        edges: Object.fromEntries(edges),
+        languages: [...languages].sort(),
+        fileCount: files.size,
+        parseTimeMs,
+      });
     }
 
     // -----------------------------------------------------------------------

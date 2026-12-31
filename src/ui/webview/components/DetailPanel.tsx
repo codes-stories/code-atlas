@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useAtlasStore, selectSelectedItem } from "../store/store";
 import type { GraphNode, GraphEdge } from "../../../shared/models";
 import { ConditionKind } from "../../../shared/enums";
+import { SignatureTokens } from "../graph/SignatureTokens";
 
 // ---------------------------------------------------------------------------
 // DetailPanel
@@ -84,6 +85,19 @@ function NodeDetail({ node, incomingEdges, outgoingEdges }: NodeDetailProps): Re
       {node.signature && (
         <Section title="Signature">
           <code className="ca-detail-panel__code">{node.signature}</code>
+          <SignatureTokens signatureInfo={node.signatureInfo} variant="full" />
+          {node.signatureInfo && (
+            <div className="ca-sig__legend">
+              <span className="ca-sig__legend-item"><i className="ca-sig__swatch ca-sig__swatch--param" />param</span>
+              <span className="ca-sig__legend-item"><i className="ca-sig__swatch ca-sig__swatch--type" />type</span>
+              {node.signatureInfo.returnTypes.length > 0 && (
+                <span className="ca-sig__legend-item"><i className="ca-sig__swatch ca-sig__swatch--return" />returns</span>
+              )}
+              {node.language === "erlang" && !node.signatureInfo.hasExplicitTypes && (
+                <span className="ca-sig__legend-note">No -spec declared (dynamic return)</span>
+              )}
+            </div>
+          )}
         </Section>
       )}
 

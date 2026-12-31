@@ -10,6 +10,12 @@ export interface AtlasEdgeData {
   kind: string;
   label: string;
   relationshipType: string;
+  /** True when this edge is a highlighted "tentacle" of a hovered node. */
+  tentacle?: boolean;
+  /** True when unrelated to the hovered node — faded out. */
+  dimmed?: boolean;
+  /** Direction relative to the hovered node. */
+  tentacleDirection?: "out" | "in";
 }
 
 // ---------------------------------------------------------------------------
@@ -41,12 +47,21 @@ export const AtlasEdge = memo(({
     "ca-edge",
     `ca-edge--${data?.kind ?? "call"}`,
     selected ? "ca-edge--selected" : "",
+    data?.tentacle ? "ca-edge--tentacle" : "",
+    data?.tentacle && data.tentacleDirection === "in" ? "ca-edge--tentacle-in" : "",
+    data?.dimmed ? "ca-edge--dimmed" : "",
   ].filter(Boolean).join(" ");
 
-  const showLabel = Boolean(data?.label);
+  const label = data?.tentacle
+    ? (data.tentacleDirection === "in" ? "← called by" : "calls →")
+    : data?.label;
+  const showLabel = Boolean(label) || Boolean(data?.tentacle);
 
   return (
     <>
+      {data?.tentacle && (
+        <path className="ca-edge__glow" d={edgePath} fill="none" />
+      )}
       <path
         id={id}
         className={edgeClass}
@@ -60,11 +75,15 @@ export const AtlasEdge = memo(({
             style={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
-              pointerEvents: "all",
+              pointerEvents: data?.tentacle ? "none" : "all",
             }}
-            className={`ca-edge__label ca-edge__label--${data?.kind ?? "call"}`}
+            className={
+              data?.tentacle
+                ? `ca-tentacle-badge ca-tentacle-badge--${data.tentacleDirection ?? "out"}`
+                : `ca-edge__label ca-edge__label--${data?.kind ?? "call"}`
+            }
           >
-            {data?.label}
+            {label}
           </div>
         </EdgeLabelRenderer>
       )}
