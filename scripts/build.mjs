@@ -35,6 +35,7 @@ const extensionConfig = {
 /** @type {esbuild.BuildOptions} */
 const webviewConfig = {
   entryPoints: [path.join(root, "src/ui/webview/index.tsx")],
+  jsx: "automatic",
   bundle: true,
   outfile: path.join(root, "dist/webview/index.js"),
   format: "iife",
