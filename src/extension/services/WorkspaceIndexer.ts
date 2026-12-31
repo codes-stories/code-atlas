@@ -184,6 +184,9 @@ export class WorkspaceIndexer {
       }
     }
 
+    // Never overwrite a valid on-disk cache with an empty result caused by parser failures.
+    const allParsersFailed = parserGraphs.length === 0 && allDiagnostics.length > 0;
+
     if (parserGraphs.length === 1) {
       this.graphService.setGraph(parserGraphs[0]!);
     } else if (parserGraphs.length > 1) {
@@ -218,8 +221,12 @@ export class WorkspaceIndexer {
     this.throwIfCancelled(token);
 
     try {
-      const cacheFile = this.cacheFilePath();
-      await this.graphService.saveCache(cacheFile);
+      if (allParsersFailed) {
+        this.logger.warn("[WorkspaceIndexer] Skipping cache save because all parsers failed");
+      } else {
+        const cacheFile = this.cacheFilePath();
+        await this.graphService.saveCache(cacheFile);
+      }
     } catch (err) {
       // Cache write failure is not fatal — the in-memory graph is still valid.
       this.logger.warn("[WorkspaceIndexer] Cache save failed (non-fatal)", err);

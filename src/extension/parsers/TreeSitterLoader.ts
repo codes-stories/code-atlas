@@ -79,6 +79,10 @@ export class TreeSitterLoader {
    * @throws if the WASM file cannot be read or is incompatible.
    */
   async loadLanguage(spec: LanguageGrammarSpec): Promise<Language> {
+    // Wait for an in-flight init() so fire-and-forget init at startup never races indexing.
+    if (!this.initialised && this.initPromise) {
+      await this.initPromise;
+    }
     this.assertInitialised();
 
     const cached = this.grammars.get(spec.language);

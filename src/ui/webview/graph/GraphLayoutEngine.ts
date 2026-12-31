@@ -57,7 +57,7 @@ export class GraphLayoutEngine {
   ): { nodes: RFNode[]; edges: RFEdge[] } {
     const opts = LAYOUT_CONFIGS[algorithm] ?? LAYOUT_CONFIGS["dagre"]!;
 
-    const g = new dagre.graphlib.Graph();
+    const g = new dagre.graphlib.Graph({ multigraph: true });
     g.setDefaultEdgeLabel(() => ({}));
     g.setGraph({
       rankdir: opts.rankdir,
@@ -67,8 +67,12 @@ export class GraphLayoutEngine {
       marginy: 40,
     });
 
-    // --- Add nodes ---
-    const nodeIds = Object.keys(graph.nodes).slice(0, maxNodes);
+    // --- Select nodes (focal neighbourhood when a focal node is given) ---
+    const allIds = Object.keys(graph.nodes);
+    const nodeIds =
+      focalNodeId && graph.nodes[focalNodeId]
+        ? selectFocalNeighbourhood(graph, focalNodeId, maxNodes)
+        : allIds.slice(0, maxNodes);
     const nodeSet = new Set(nodeIds);
 
     for (const id of nodeIds) {
@@ -183,4 +187,38 @@ function edgeLabel(kind: string): string {
     case "extends":    return "extends";
     default:           return kind;
   }
+}
+
+/** BFS up to 2 hops around focalNodeId, prioritising direct neighbours. */
+function selectFocalNeighbourhood(
+  graph: CodeGraph,
+  focalNodeId: string,
+  maxNodes: number,
+): string[] {
+  const adj = new Map<string, Set<string>>();
+  for (const e of Object.values(graph.edges)) {
+    if (!graph.nodes[e.sourceId] || !graph.nodes[e.targetId]) continue;
+    if (!adj.has(e.sourceId)) adj.set(e.sourceId, new Set());
+    if (!adj.has(e.targetId)) adj.set(e.targetId, new Set());
+    adj.get(e.sourceId)!.add(e.targetId);
+    adj.get(e.targetId)!.add(e.sourceId);
+  }
+  const seen = new Set<string>([focalNodeId]);
+  const ordered: string[] = [focalNodeId];
+  let frontier = [focalNodeId];
+  for (let hop = 0; hop < 2 && frontier.length > 0 && ordered.length < maxNodes; hop++) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const nb of adj.get(id) ?? []) {
+        if (seen.has(nb)) continue;
+        seen.add(nb);
+        ordered.push(nb);
+        next.push(nb);
+        if (ordered.length >= maxNodes) break;
+      }
+      if (ordered.length >= maxNodes) break;
+    }
+    frontier = next;
+  }
+  return ordered;
 }

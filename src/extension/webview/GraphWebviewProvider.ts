@@ -41,6 +41,9 @@ export class GraphWebviewProvider implements vscode.Disposable {
   private onRequestNodeDetails: RequestNodeDetailsHandler | null = null;
   private onRequestEdgeDetails: RequestEdgeDetailsHandler | null = null;
   private onSearch: RequestSearchHandler | null = null;
+  private readyHandler: (() => void) | null = null;
+  /** Last GraphData payload — replayed whenever a freshly mounted webview posts Ready. */
+  private lastGraphData: ExtensionToWebviewMessage | null = null;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -68,8 +71,11 @@ export class GraphWebviewProvider implements vscode.Disposable {
    * Silently drops the message if the panel is not open.
    */
   send(message: ExtensionToWebviewMessage): void {
+    if (message.type === MessageType.GraphData) {
+      this.lastGraphData = message;
+    }
     if (!this.bus) {
-      this.logger.debug("[GraphWebviewProvider] send() called with no active panel, dropping", {
+      this.logger.debug("[GraphWebviewProvider] send() called with no active panel, caching for replay", {
         type: message.type,
       });
       return;
@@ -109,6 +115,11 @@ export class GraphWebviewProvider implements vscode.Disposable {
 
   onDidRequestSearch(handler: RequestSearchHandler): void {
     this.onSearch = handler;
+  }
+
+  /** Registered once from main.ts to push the current graph when the webview mounts. */
+  onDidReady(handler: () => void): void {
+    this.readyHandler = handler;
   }
 
   // ---------------------------------------------------------------------------
@@ -155,27 +166,19 @@ export class GraphWebviewProvider implements vscode.Disposable {
       this.teardownPanel();
     });
 
-    const onVisibilityChange = panel.onDidChangeViewState((e) => {
-      if (e.webviewPanel.visible) {
-        // Rebuild HTML so the nonce stays fresh on re-reveal.
-        const freshNonce = generateNonce();
-        panel.webview.html = buildWebviewHtml(panel.webview, this.extensionUri, freshNonce);
-        if (this.bus) {
-          this.bus.dispose();
-        }
-        this.bus = new MessageBus(panel.webview, this.logger);
-        this.registerBusHandlers(this.bus);
-        this.logger.debug("[GraphWebviewProvider] Panel re-revealed, HTML refreshed");
-      }
-    });
-
-    this.disposables.push(onDispose, onVisibilityChange);
+    // Note: retainContextWhenHidden is enabled, so tab hide/reveal preserves the
+    // live React DOM. Rebuilding HTML here would wipe client state on every tab switch.
+    this.disposables.push(onDispose);
     this.logger.info("[GraphWebviewProvider] Panel created");
   }
 
   private registerBusHandlers(bus: MessageBus): void {
     bus.on(MessageType.Ready, (_msg) => {
       this.logger.info("[GraphWebviewProvider] Webview ready");
+      if (this.lastGraphData) {
+        void bus.send(this.lastGraphData);
+      }
+      this.readyHandler?.();
     });
 
     bus.on(MessageType.OpenInEditor, (msg: OpenInEditorMessage) => {

@@ -106,24 +106,6 @@
         "mac": "cmd+shift+alt+s"
       }
     ],
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "codeAtlasSidebar",
-          "title": "Code Atlas",
-          "icon": "$(type-hierarchy)"
-        }
-      ]
-    },
-    "views": {
-      "codeAtlasSidebar": [
-        {
-          "id": "codeAtlas.explorer",
-          "name": "Explorer",
-          "type": "webview"
-        }
-      ]
-    },
     "configuration": {
       "title": "Code Atlas",
       "properties": {
@@ -186,8 +168,8 @@
     "watch": "node scripts/build.mjs --watch",
     "watch:ext": "node scripts/build.mjs --target=extension --watch",
     "watch:ui": "node scripts/build.mjs --target=webview --watch",
-    "lint": "eslint src --ext .ts,.tsx",
-    "lint:fix": "eslint src --ext .ts,.tsx --fix",
+    "lint": "ESLINT_USE_FLAT_CONFIG=false eslint src --ext .ts,.tsx",
+    "lint:fix": "ESLINT_USE_FLAT_CONFIG=false eslint src --ext .ts,.tsx --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,json}\"",
     "test": "vitest run",

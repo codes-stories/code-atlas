@@ -16,7 +16,7 @@ const extensionConfig = {
   entryPoints: [path.join(root, "src/extension/main.ts")],
   bundle: true,
   outfile: path.join(root, "dist/extension/main.js"),
-  external: ["vscode"],
+  external: ["vscode", "web-tree-sitter"],
   format: "cjs",
   platform: "node",
   target: "node20",
